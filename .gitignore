@@ -27,7 +27,6 @@ Thumbs.db
 
 # Project-specific
 data/chroma_db/
-data/documents/*.pdf
 data/golden_dataset.json
 data/evaluation_results.json
 

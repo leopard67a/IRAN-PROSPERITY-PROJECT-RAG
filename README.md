@@ -26,9 +26,6 @@ The easiest way to run the system. Requires only [Docker](https://www.docker.com
 ```bash
 git clone https://github.com/leopard67a/IRAN-PROSPERITY-PROJECT-RAG.git
 cd IRAN-PROSPERITY-PROJECT-RAG
-
-# Place your PDFs in data/documents/
-
 docker compose up
 ```
 

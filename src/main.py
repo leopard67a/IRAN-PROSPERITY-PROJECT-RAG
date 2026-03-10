@@ -20,15 +20,16 @@ from src.config.settings import Settings
 from src.ingestion.pdf_extractor import PDFExtractor
 from src.ingestion.chunking import IntelligentChunker
 from src.ingestion.indexer import EmbeddingIndexer
-from src.retrieval.retriever import ThresholdRetriever
+from src.retrieval.retriever import ThresholdRetriever, HybridRetriever
 from src.llm.ollama_client import OllamaClient
 from src.chat.qa_chain import RAGQAChain
 from src.chat.language_detector import LanguageDetector
+from src.chat.citation_verifier import CitationVerifier
 from src.ui.api import create_app
 
 
-def build_index(settings: Settings, indexer: EmbeddingIndexer) -> None:
-    """Extract PDFs, chunk them, and build the vector index."""
+def build_index(settings: Settings, indexer: EmbeddingIndexer) -> list:
+    """Extract PDFs, chunk them, and build the vector index. Returns all chunks."""
     all_chunks = []
 
     for lang, pdf_path in settings.pdf_paths.items():
@@ -68,6 +69,34 @@ def build_index(settings: Settings, indexer: EmbeddingIndexer) -> None:
     print(f"{'='*60}")
     indexer.index_chunks(all_chunks)
 
+    return all_chunks
+
+
+def load_chunks_from_chroma(indexer: EmbeddingIndexer) -> list:
+    """Load all chunks from an existing ChromaDB collection."""
+    collection = indexer.get_collection()
+    count = collection.count()
+    all_chunks = []
+    batch_size = 100
+
+    for offset in range(0, count, batch_size):
+        results = collection.get(
+            limit=batch_size,
+            offset=offset,
+            include=["documents", "metadatas"],
+        )
+        for i in range(len(results["ids"])):
+            all_chunks.append({
+                "chunk_id": results["ids"][i],
+                "text": results["documents"][i],
+                "page_num": results["metadatas"][i].get("page_num", 0),
+                "section_header": results["metadatas"][i].get("section_header", "General"),
+                "language": results["metadatas"][i].get("language", "en"),
+                "source": results["metadatas"][i].get("source", "unknown"),
+            })
+
+    return all_chunks
+
 
 def main(config_path: str = "config.yaml"):
     """Build and launch the complete RAG Q&A system."""
@@ -98,21 +127,59 @@ def main(config_path: str = "config.yaml"):
     )
 
     # 3. Build index if needed
+    all_chunks = None
     if not indexer.collection_exists():
         print("\nNo existing index found. Building from PDFs...")
-        build_index(settings, indexer)
+        all_chunks = build_index(settings, indexer)
     else:
         count = indexer.collection.count()
         print(f"\nUsing existing index with {count} chunks.")
         print("  (Delete data/chroma_db/ to force re-indexing)")
 
-    # 4. Initialize retriever
-    retriever = ThresholdRetriever(
-        collection=indexer.get_collection(),
-        embedding_model=indexer.model,
-        similarity_threshold=settings.retrieval.similarity_threshold,
-        top_k=settings.retrieval.top_k,
-    )
+    # 4. Initialize retriever (hybrid or dense-only based on config)
+    if settings.retrieval.hybrid.enabled:
+        from src.retrieval.bm25_index import BM25Index
+
+        print(f"\nBuilding BM25 index for hybrid retrieval...")
+        bm25_index = BM25Index()
+
+        # Load chunks for BM25 if we didn't just index them
+        if all_chunks is None:
+            all_chunks = load_chunks_from_chroma(indexer)
+
+        bm25_index.build(all_chunks)
+
+        # Optional cross-encoder reranker
+        reranker = None
+        if settings.retrieval.reranking.enabled:
+            from src.retrieval.reranker import CrossEncoderReranker
+            print(f"\nLoading cross-encoder reranker...")
+            reranker = CrossEncoderReranker(
+                model_name=settings.retrieval.reranking.model
+            )
+
+        retriever = HybridRetriever(
+            collection=indexer.get_collection(),
+            embedding_model=indexer.model,
+            bm25_index=bm25_index,
+            similarity_threshold=settings.retrieval.similarity_threshold,
+            top_k=settings.retrieval.top_k,
+            dense_weight=settings.retrieval.hybrid.dense_weight,
+            bm25_weight=settings.retrieval.hybrid.bm25_weight,
+            reranker=reranker,
+        )
+        mode = "Hybrid (dense + BM25)"
+        if reranker:
+            mode += " + cross-encoder reranking"
+        print(f"  Retrieval mode: {mode}")
+    else:
+        retriever = ThresholdRetriever(
+            collection=indexer.get_collection(),
+            embedding_model=indexer.model,
+            similarity_threshold=settings.retrieval.similarity_threshold,
+            top_k=settings.retrieval.top_k,
+        )
+        print(f"  Retrieval mode: Dense only")
 
     # 5. Initialize Ollama LLM client
     print(f"\nConnecting to Ollama at {settings.llm.base_url}")
@@ -138,15 +205,22 @@ def main(config_path: str = "config.yaml"):
     print(f"  Model: {settings.llm.model}")
     print(f"  Temperature: {settings.llm.temperature}")
 
-    # 6. Build QA chain
+    # 6. Initialize citation verifier (if enabled)
+    citation_verifier = None
+    if settings.citation_verification.enabled:
+        citation_verifier = CitationVerifier()
+        print(f"  Citation verification: enabled")
+
+    # 7. Build QA chain
     lang_detector = LanguageDetector()
     qa_chain = RAGQAChain(
         retriever=retriever,
         ollama_client=ollama,
         language_detector=lang_detector,
+        citation_verifier=citation_verifier,
     )
 
-    # 7. Launch UI
+    # 8. Launch UI
     print(f"\nLaunching on port {settings.ui.port}...")
     print(f"  Open: http://localhost:{settings.ui.port}")
     print()

@@ -19,10 +19,26 @@ chunking:
 
 # Retrieval settings
 retrieval:
-  similarity_threshold: 0.35  # Reject chunks below this cosine similarity
-  top_k: 4                    # Retrieve top-k chunks before filtering
+  similarity_threshold: 0.38  # Reject chunks below this cosine similarity
+  top_k: 5                    # Retrieve top-k chunks before filtering (raised to 5 with better chunks)
   embedding_model: intfloat/multilingual-e5-large
   batch_size: 32
+  hybrid:
+    enabled: true              # false = dense-only (original behavior)
+    dense_weight: 0.6
+    bm25_weight: 0.4
+  reranking:
+    enabled: true              # false = skip cross-encoder reranking
+    model: cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
+
+# Citation verification
+citation_verification:
+  enabled: true                # Verify [Page X] citations match retrieved chunks
+
+# Evaluation settings
+evaluation:
+  golden_dataset_path: ./data/golden_dataset.json
+  num_qa_pairs: 80             # Target Q&A pairs to generate
 
 # LLM settings (Ollama)
 llm:

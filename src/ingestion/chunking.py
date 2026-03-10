@@ -2,6 +2,9 @@
 Intelligent text chunking with section context preservation.
 Splits extracted PDF pages into overlapping chunks while keeping
 section headers and page numbers attached to each chunk.
+
+Uses fixed-size windows with overlap but respects natural text boundaries
+(paragraphs, sentences, bullet points) when choosing where to split.
 """
 
 from typing import List, Dict
@@ -13,6 +16,7 @@ class IntelligentChunker:
     - Section headers (prepended to each chunk for context)
     - Page numbers (for citations)
     - Semantic coherence (overlap between chunks)
+    - Natural boundaries (splits at paragraphs/sentences, not mid-word)
     """
 
     def __init__(

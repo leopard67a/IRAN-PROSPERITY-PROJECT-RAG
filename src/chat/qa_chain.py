@@ -7,34 +7,37 @@ Key design: If retrieval returns nothing, we short-circuit and return
 """
 
 import re
-from typing import List, Dict
+from typing import List, Dict, Optional
 
-from src.retrieval.retriever import ThresholdRetriever
 from src.llm.ollama_client import OllamaClient
 from src.llm import prompts
 from src.chat.language_detector import LanguageDetector
+from src.chat.citation_verifier import CitationVerifier
 
 
 class RAGQAChain:
     """
-    Full RAG pipeline: detect language → retrieve → prompt → generate → cite.
+    Full RAG pipeline: detect language → retrieve → prompt → generate → cite → verify.
 
     Anti-hallucination safeguards:
     1. No chunks retrieved → immediate "not discussed" (LLM never called)
     2. Strict system prompt forbids generation beyond excerpts
     3. Low temperature (0.1) minimizes creativity
     4. Citations are required in every answer
+    5. Citation verification flags hallucinated page references
     """
 
     def __init__(
         self,
-        retriever: ThresholdRetriever,
+        retriever,  # ThresholdRetriever or HybridRetriever (same interface)
         ollama_client: OllamaClient,
         language_detector: LanguageDetector = None,
+        citation_verifier: Optional[CitationVerifier] = None,
     ):
         self.retriever = retriever
         self.llm = ollama_client
         self.lang_detector = language_detector or LanguageDetector()
+        self.citation_verifier = citation_verifier
 
     def answer(self, query: str) -> Dict:
         """
@@ -49,22 +52,19 @@ class RAGQAChain:
                 'retrieved_chunks': List[Dict],
                 'num_sources': int,
                 'has_answer': bool,
+                'citation_verification': Optional[Dict],
             }
         """
         # 1. Detect language
         language = self.lang_detector.detect(query)
 
         # 2. Retrieve relevant chunks — filtered by language
-        #    English questions → only English doc chunks
-        #    Persian questions → only Persian doc chunks
         lang_to_source = {"en": "english", "fa": "persian"}
         source_filter = lang_to_source.get(language)
         retrieval_result = self.retriever.retrieve(query, language_filter=source_filter)
         retrieved_chunks = retrieval_result["retrieved_chunks"]
 
         # 3. SHORT-CIRCUIT: No relevant chunks → "not discussed"
-        #    This is the strongest anti-hallucination safeguard.
-        #    The LLM is NEVER called when there's nothing to extract from.
         if not retrieval_result["has_relevant_results"]:
             not_found_msg = prompts.get_not_found_message(language)
             return {
@@ -75,6 +75,7 @@ class RAGQAChain:
                 "retrieved_chunks": [],
                 "num_sources": 0,
                 "has_answer": False,
+                "citation_verification": None,
             }
 
         # 4. Build prompts
@@ -91,10 +92,17 @@ class RAGQAChain:
         # 6. Extract citations from the answer
         citations = self._extract_citations(answer)
 
-        # 7. Build source summary for display
+        # 7. Verify citations (if verifier is enabled)
+        citation_check = None
+        if self.citation_verifier:
+            citation_check = self.citation_verifier.verify(answer, retrieved_chunks)
+            if citation_check["has_hallucinations"]:
+                for warning in citation_check["warnings"]:
+                    print(f"  ⚠️  {warning}")
+
+        # 8. Build source summary for display
         sources_summary = self._build_sources_summary(retrieved_chunks, language)
 
-        # Append sources to answer
         if sources_summary:
             answer = f"{answer}\n\n{sources_summary}"
 
@@ -106,6 +114,7 @@ class RAGQAChain:
             "retrieved_chunks": retrieved_chunks,
             "num_sources": len(retrieved_chunks),
             "has_answer": True,
+            "citation_verification": citation_check,
         }
 
     def _extract_citations(self, text: str) -> List[str]:

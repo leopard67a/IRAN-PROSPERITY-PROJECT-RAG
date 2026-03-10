@@ -57,13 +57,14 @@ class PDFExtractor:
                 if is_rtl:
                     text = self._fix_rtl_text(text)
 
+                # Clean up common extraction artifacts
+                text = self._clean_text(text, language)
+
                 # Detect section header from this page
                 if is_rtl:
-                    # For RTL: detect from already-fixed text to avoid
-                    # presentation form character issues
-                    detected_header = self._detect_header_from_fixed_text(text)
+                    detected_header = self._detect_header_from_fixed_text(text, language)
                 else:
-                    detected_header = self._detect_header(page, is_rtl=False)
+                    detected_header = self._detect_header(page, text, is_rtl=False)
                 if detected_header:
                     current_section = detected_header
 
@@ -88,8 +89,6 @@ class PDFExtractor:
         1. Normalizes Arabic Presentation Forms to standard Unicode (NFKC)
         2. Detects and reverses each RTL line to restore logical order.
         """
-        # First: normalize presentation form characters (U+FB50-FDFF, U+FE70-FEFF)
-        # to standard Arabic/Persian Unicode
         text = unicodedata.normalize("NFKC", text)
 
         lines = text.split("\n")
@@ -101,14 +100,39 @@ class PDFExtractor:
                 fixed_lines.append(line)
                 continue
 
-            # Check if this line is primarily RTL characters
             if self._is_rtl_line(stripped):
-                # Reverse the entire line to fix the ordering
                 fixed_lines.append(stripped[::-1])
             else:
                 fixed_lines.append(line)
 
         return "\n".join(fixed_lines)
+
+    def _clean_text(self, text: str, language: str) -> str:
+        """Clean common PDF extraction artifacts."""
+        # Remove excessive whitespace within lines (but preserve newlines)
+        lines = text.split("\n")
+        cleaned = []
+        for line in lines:
+            # Collapse multiple spaces to single
+            line = re.sub(r'  +', ' ', line)
+            # Remove leading/trailing whitespace per line
+            line = line.strip()
+            if line:
+                cleaned.append(line)
+
+        text = "\n".join(cleaned)
+
+        # Remove page number artifacts (standalone numbers at top/bottom)
+        text = re.sub(r'^\d{1,3}\s*$', '', text, flags=re.MULTILINE)
+
+        # For Persian: normalize various dash/hyphen characters
+        if language == "fa":
+            text = text.replace('\u200c', '\u200c')  # Keep zero-width non-joiner (ZWNJ)
+            # Normalize various Persian punctuation
+            text = text.replace('ي', 'ی')  # Arabic Ya → Persian Ya
+            text = text.replace('ك', 'ک')  # Arabic Kaf → Persian Kaf
+
+        return text.strip()
 
     def _is_rtl_line(self, line: str) -> bool:
         """Check if a line is primarily RTL (Persian/Arabic) text."""
@@ -132,26 +156,38 @@ class PDFExtractor:
 
         return (rtl_count / total_alpha) > 0.5
 
-    def _detect_header_from_fixed_text(self, fixed_text: str) -> Optional[str]:
+    def _detect_header_from_fixed_text(self, fixed_text: str, language: str = "fa") -> Optional[str]:
         """
         Detect section header from already-fixed text.
-        Uses the first line if it's short enough to be a title.
+        Improved: checks multiple patterns for Persian documents.
         """
         lines = [line.strip() for line in fixed_text.split("\n") if line.strip()]
-        if lines and len(lines[0]) < 120 and len(lines) > 1:
-            return lines[0]
+        if not lines:
+            return None
+
+        first_line = lines[0]
+
+        # Short first line that doesn't end with sentence-ending punctuation
+        if (len(first_line) < 120 and
+            len(lines) > 1 and
+            not re.search(r'[.،؟!:؛]$', first_line)):
+            return first_line
+
+        # Check if first line is significantly shorter than average content lines
+        if len(lines) > 3:
+            content_lens = [len(l) for l in lines[1:4]]
+            avg_content = sum(content_lens) / len(content_lens)
+            if len(first_line) < avg_content * 0.5 and len(first_line) > 5:
+                return first_line
+
         return None
 
-    def _detect_header(self, page, is_rtl: bool = False) -> Optional[str]:
+    def _detect_header(self, page, text: str, is_rtl: bool = False) -> Optional[str]:
         """
         Heuristic section header detection using font size analysis.
-        For RTL text, uses the already-fixed text instead of raw char data
-        to avoid presentation form character issues.
         """
-        # For RTL: skip char-level detection (presentation form issues)
-        # and use the fixed text approach instead
         if is_rtl:
-            return None  # Will be handled by _detect_header_from_fixed_text
+            return None
 
         try:
             chars = page.chars
@@ -180,9 +216,16 @@ class PDFExtractor:
         except Exception:
             pass
 
-        # Fallback: first short line
-        text = page.extract_text() or ""
+        # Fallback: ALL-CAPS first line (common in policy documents)
         lines = [line.strip() for line in text.split("\n") if line.strip()]
+        if lines:
+            first = lines[0]
+            alpha = [c for c in first if c.isalpha()]
+            if (alpha and all(c.isupper() for c in alpha) and
+                len(first) < 200 and len(first) > 5 and len(lines) > 1):
+                return first
+
+        # Fallback: short first line
         if lines and len(lines[0]) < 100 and len(lines) > 1:
             return lines[0]
 

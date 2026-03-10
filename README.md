@@ -2,6 +2,8 @@
 
 A bilingual (English / فارسی) question-and-answer system built on top of the Iran Prosperity Project's Emergency Phase policy documents. Ask questions in either language and get answers grounded **strictly** in the source text — with per-sentence page citations and zero hallucination by design.
 
+![Screenshot](docs/screenshot.png)
+
 ## Why This Exists
 
 The Emergency Phase plan spans ~370 pages across two languages. This tool makes it easy for anyone — researchers, journalists, citizens — to explore the plan's positions on governance, economy, nuclear policy, human rights, and more, without having to read the entire document. Every answer is a direct quote from the source with a page reference you can verify yourself.
@@ -168,6 +170,13 @@ Metrics measured: **Faithfulness** (are claims supported by context?), **Answer 
 - **PDF Extraction**: [pdfplumber](https://github.com/jsvine/pdfplumber) with RTL text correction and Persian character normalization
 - **UI**: FastAPI + custom HTML/CSS/JS
 - **Deployment**: Docker Compose (app + Ollama containers)
+
+## System Requirements
+
+- **RAM:** 16 GB minimum (the 7B model uses ~8 GB)
+- **Disk:** ~10 GB (model weights + embeddings + PDFs)
+- **GPU:** Optional but recommended. NVIDIA GPU with CUDA speeds up inference significantly. Without a GPU, the system runs on CPU (slower but functional). On macOS, running Ollama natively (Option B) gives the best performance since it uses Metal GPU acceleration — Docker on Mac falls back to CPU.
+- **OS:** Linux, macOS, or Windows (with Docker or Python 3.10+)
 
 ## Re-indexing
 

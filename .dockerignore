@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+*.pyc
+.git/
+data/chroma_db/
+data/golden_dataset.json
+data/evaluation_results.json
+*.egg-info/
+.DS_Store

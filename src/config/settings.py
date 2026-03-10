@@ -3,6 +3,7 @@ Configuration management for the RAG Q&A system.
 Loads settings from config.yaml and provides typed access.
 """
 
+import os
 import yaml
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -99,7 +100,7 @@ class Settings:
             reranking=RerankingConfig(**reranking_cfg) if reranking_cfg else RerankingConfig(),
         )
 
-        return cls(
+        settings = cls(
             data_dir=Path(cfg.get("data_dir", "./data")),
             chroma_path=Path(cfg.get("chroma_path", "./data/chroma_db")),
             pdf_paths=cfg.get("pdf_paths", {}),
@@ -110,6 +111,12 @@ class Settings:
             citation_verification=CitationVerificationConfig(**cfg.get("citation_verification", {})),
             evaluation=EvaluationConfig(**cfg.get("evaluation", {})),
         )
+
+        # Environment variable overrides (used by Docker)
+        if os.environ.get("OLLAMA_BASE_URL"):
+            settings.llm.base_url = os.environ["OLLAMA_BASE_URL"]
+
+        return settings
 
     def validate(self) -> list:
         """Check for common configuration issues. Returns list of warnings."""

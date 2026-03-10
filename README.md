@@ -19,14 +19,33 @@ The system uses **Retrieval-Augmented Generation (RAG)** with a local LLM:
 
 ## Quick Start
 
-### Prerequisites
+### Option A: Docker (Recommended)
+
+The easiest way to run the system. Requires only [Docker](https://www.docker.com/products/docker-desktop/) installed.
+
+```bash
+git clone https://github.com/leopard67a/IRAN-PROSPERITY-PROJECT-RAG.git
+cd IRAN-PROSPERITY-PROJECT-RAG
+
+# Place your PDFs in data/documents/
+
+docker compose up
+```
+
+That's it. Open **http://localhost:7860** in your browser. On first run, Docker will automatically download the LLM model (~4.7 GB) — this takes a few minutes, then subsequent starts are fast.
+
+**GPU support (optional):** If you have an NVIDIA GPU, uncomment the GPU section in `docker-compose.yml` for faster inference.
+
+### Option B: Local Setup (without Docker)
+
+#### Prerequisites
 
 - **Python 3.10+**
 - **Ollama** — download from [ollama.com](https://ollama.com)
 - ~5 GB disk space for the model + embeddings
 - The two Emergency Phase PDF documents placed in `data/documents/`
 
-### Automated Setup
+#### Automated Setup
 
 **macOS / Linux:**
 ```bash
@@ -41,7 +60,7 @@ setup.bat
 
 The setup script creates a virtual environment, installs dependencies, and pulls the LLM model.
 
-### Manual Setup
+#### Manual Setup
 
 ```bash
 # Create and activate virtual environment
@@ -88,8 +107,10 @@ All settings live in `config.yaml`:
 ```
 bilingual-rag-qa/
 ├── config.yaml              # All tunable settings
+├── docker-compose.yml       # Docker setup (app + Ollama)
+├── Dockerfile
 ├── requirements.txt
-├── setup.sh / setup.bat     # One-click setup scripts
+├── setup.sh / setup.bat     # One-click setup scripts (non-Docker)
 ├── data/
 │   ├── documents/           # Place your PDFs here
 │   └── chroma_db/           # Vector database (auto-generated)
@@ -149,6 +170,7 @@ Metrics measured: **Faithfulness** (are claims supported by context?), **Answer 
 - **Re-ranking**: [mMiniLMv2 cross-encoder](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1) (multilingual)
 - **PDF Extraction**: [pdfplumber](https://github.com/jsvine/pdfplumber) with RTL text correction and Persian character normalization
 - **UI**: FastAPI + custom HTML/CSS/JS
+- **Deployment**: Docker Compose (app + Ollama containers)
 
 ## Re-indexing
 
